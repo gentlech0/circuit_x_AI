@@ -1,0 +1,395 @@
+app:
+  description: Streamlit製BPF定数最適化アプリの「熟練者ナレッジ」タブ用チャットフロー。経験カード (EXP-xx。過去機種での経験・失敗・量産で起きた問題など) を登録したナレッジを検索し、根拠のカードIDを付けた要約で答える (カードの原文はアプリが根拠カードとして並べる)。社内のノウハウを扱えるよう、設計チャットフローとは別アプリにする。定義は Claude Sonnet 5.5 (クラウド) を指定しているので、社外に出せないノウハウを登録するときはローカルLLMに差し替える。答えの根拠は登録されたカードだけで、Web検索などの外部ツールは使わない。根拠を確認できない回答は表示せず、根拠カードの原文を添えて返す。部品定数の数値は答えず、数値は設計タブの探索 (サロゲート + Optuna) で確かめてもらう。
+  icon_type: emoji
+  icon: 📚
+  icon_background: '#FEF3C7'
+  mode: advanced-chat
+  name: BPF設計 熟練者ナレッジ (経験カード検索)
+  use_icon_as_answer_icon: false
+kind: app
+version: '0.7.0'
+# モデルは Claude Sonnet 5.5。社外に出せないノウハウを扱うときは、ローカルLLMのプラグインを入れて LLMノードのモデルを選び直す
+dependencies:
+  - current_identifier: null
+    type: marketplace
+    value:
+      marketplace_plugin_unique_identifier: langgenius/anthropic:0.3.44@04229a412f564ab4bdb5043c096dcde35dfc397b8e233ebc53192f026459c525
+      version: null
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: |-
+      過去機種での経験・失敗・試作や量産で起きた問題などを、登録された経験カードから答えます。
+      回答には根拠のカードID・確度 (実測で確認済み / 推定 / 伝聞)・元資料を付けます。
+      部品定数の数値は答えません。数値は「設計」タブの探索で確かめてください。
+    retriever_resource:
+      enabled: true
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions:
+      - イメージ抑圧が量産でばらついた事例はありますか?
+      - 可変容量ダイオードまわりで過去に失敗したことは?
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+  graph:
+    edges:
+      - id: edge-start-retrieve
+        source: start
+        sourceHandle: source
+        target: retrieve_exp
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: start
+          targetType: knowledge-retrieval
+          isInIteration: false
+          isInLoop: false
+      - id: edge-retrieve-merge
+        source: retrieve_exp
+        sourceHandle: source
+        target: merge_cards
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: knowledge-retrieval
+          targetType: code
+          isInIteration: false
+          isInLoop: false
+      - id: edge-merge-check
+        source: merge_cards
+        sourceHandle: source
+        target: check_found
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: code
+          targetType: if-else
+          isInIteration: false
+          isInLoop: false
+      - id: edge-check-llm
+        source: check_found
+        sourceHandle: 'true'
+        target: answer_llm
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: if-else
+          targetType: llm
+          isInIteration: false
+          isInLoop: false
+      - id: edge-check-none
+        source: check_found
+        sourceHandle: 'false'
+        target: none_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: if-else
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+      - id: edge-llm-validate
+        source: answer_llm
+        sourceHandle: source
+        target: validate_answer
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: llm
+          targetType: code
+          isInIteration: false
+          isInLoop: false
+      - id: edge-validate-answer
+        source: validate_answer
+        sourceHandle: source
+        target: answer_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: code
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+    nodes:
+      - id: start
+        type: custom
+        position: { x: 0, y: 280 }
+        data:
+          type: start
+          title: Start
+          desc: ''
+          variables: []
+
+      - id: retrieve_exp
+        type: custom
+        position: { x: 300, y: 280 }
+        data:
+          type: knowledge-retrieval
+          title: 経験カードの検索
+          desc: 'インポート後に、経験カード (EXP-xx、3_Dify構成.md §2.2 のテンプレート) を登録したナレッジを選択する。傾向カードのナレッジとは分ける。スコアの足切りはしない (日本語はキーワード検索がほぼ効かず、短い質問「A社のインダクタ」「シールド」でも該当カードのスコアが0.1〜0.3に下がるため)。上位5枚を必ず渡し、関係するかは回答のLLMが判断する'
+          query_variable_selector:
+            - sys
+            - query
+          dataset_ids: []
+          retrieval_mode: multiple
+          multiple_retrieval_config:
+            top_k: 5
+            score_threshold_enabled: false
+            score_threshold: 0
+            reranking_enable: false
+          metadata_filtering_mode: disabled
+
+      - id: merge_cards
+        type: custom
+        position: { x: 600, y: 280 }
+        data:
+          type: code
+          title: カードの結合
+          desc: 検索結果をカードID (EXP-xx) 単位で重複除去して1つの文脈にまとめ、取り出したカードIDの一覧を作る
+          code_language: python3
+          code: |-
+            import json
+            import re
+
+            CARD_ID = r"(EXP-[A-Z0-9]+(?:-[A-Z0-9]+)*)"
+
+
+            def main(cards: list) -> dict:
+                evidence, blocks, ids = [], [], []
+                for item in list(cards or []):
+                    text = str((item or {}).get("content") or "").strip()
+                    found = re.search(CARD_ID, text.upper())
+                    if not found:  # カードIDの無い塊は根拠として示せないので使わない
+                        continue
+                    ident = found.group(1)
+                    if ident in ids:  # 同じカードが分割されていたら本文をつなぐ
+                        entry = evidence[ids.index(ident)]
+                        if text not in entry["text"]:
+                            entry["text"] += "\n\n" + text
+                            blocks[ids.index(ident)] = entry["text"]
+                        continue
+                    ids.append(ident)
+                    blocks.append(text)
+                    document = str(((item or {}).get("metadata") or {}).get("document_name") or "")
+                    evidence.append({"id": ident, "document": document, "text": text})
+                return {
+                    "cards": "\n\n---\n\n".join(blocks),
+                    "card_ids": ids,
+                    "evidence": json.dumps(evidence, ensure_ascii=False),
+                    "found": "yes" if blocks else "no",
+                }
+          variables:
+            - variable: cards
+              value_selector:
+                - retrieve_exp
+                - result
+          outputs:
+            cards:
+              type: string
+            card_ids:
+              type: array[string]
+            evidence:
+              type: string
+            found:
+              type: string
+
+      - id: check_found
+        type: custom
+        position: { x: 900, y: 280 }
+        data:
+          type: if-else
+          title: カードは見つかった?
+          desc: 見つからなければLLMを呼ばずに「該当なし」と返す (カードに無いことを推測で答えさせない)
+          cases:
+            - id: 'true'
+              case_id: 'true'
+              logical_operator: and
+              conditions:
+                - id: cond-found
+                  varType: string
+                  variable_selector:
+                    - merge_cards
+                    - found
+                  comparison_operator: is
+                  value: 'yes'
+
+      - id: answer_llm
+        type: custom
+        position: { x: 1200, y: 180 }
+        data:
+          type: llm
+          title: 経験カードを根拠に回答
+          desc: カードを根拠に答える。社外に出せないノウハウを扱うときはローカルLLMに選び直す
+          model:
+            provider: langgenius/anthropic/anthropic
+            name: claude-sonnet-5-5
+            mode: chat
+            completion_params:
+              thinking: false
+              effort: low
+              max_tokens: 4096
+          prompt_template:
+            - id: answer-system
+              role: system
+              text: |-
+                あなたは、RF回路 (バリキャップでチューニングするバンドパスフィルタなど) の設計部署で、
+                熟練者の経験カードをもとに若手の質問に答える担当です。
+
+                ## 参照する経験カード (ナレッジ検索の結果)
+
+                {{#merge_cards.cards#}}
+
+                ## ルール
+
+                - 質問に出てくる語 (機種名・メーカー名・部品名・症状・工程・季節など) やその言い換えが参照カードに出てくれば、
+                  質問と完全に一致しなくても、そのカードを関連する事例として紹介する。関連するカードは全部挙げる
+                - 参照カードのどれも質問と関係しないときだけ、1行目に [NONE] とだけ書いて終える
+                - 参照カードに書かれていることだけで答える。カードに無い部分は「登録された経験カードには見当たりません」と書く
+                - カードの原文をそのまま写さなくてよい。必要な部分を抜粋・要約し、複数のカードを組み合わせて1つの答えにまとめてよい
+                  (例: 同じ機種の別の事例を並べる、原因が共通する事例をまとめる)。ただし各文・各段落の末尾に、根拠のカードID (EXP-xx) を付ける
+                - あなたが学習で知っている一般知識、推測、Web上の情報は使わない。カードどうしを組み合わせても、カードに無い因果や結論を足さない
+                - 数値は参照カードか質問に書かれたものだけを、そのまま使う。カードID (EXP-xx) を1つも示せない回答は表示されない
+                - 回答は短い要約にする。カードの原文 (起きたこと・原因・対処・教訓・確度・提供者・元資料) は、
+                  アプリが回答の下に根拠カードとして並べるので、要約に詳しく書く必要はない
+                - 形式 (必ず守る。全体で200字以内):
+                  1行目: 結論を1文 (60字以内)。数字を一切書かない。問題や事例の数もまとめない
+                  (良い例: 「A社のインダクタでは、はんだ不良・Qの温度変化・SRFのばらつきが登録されています。」
+                   悪い例: 「…の3種類の問題がありました。」「…の3点が問題です。」)
+                  続けて: 「- 」の箇条書き。1枚のカードにつき1行だけ、各行40字以内で「何が起きて、どうしたか」の要点を書き、
+                  行末に根拠のカードIDを付ける (例: 「- 改版でビアを減らし中心が上にずれ、ビアを戻した (EXP-01)」)。最大4行
+                  最後の行: 「根拠カード: EXP-xx, EXP-yy」(必ず「根拠カード: 」で始め、使ったカードIDを全部並べる)
+                - 書かないもの: カードの項目 (原因・対処・教訓) を分けた説明、太字の小見出し、
+                  「これ以外は見当たりません」の行、確度が「架空」「実測で確認済み」であること、事例やカードの数 (「3件」「3つ」など)
+                - 確度が「推定」「伝聞」のカードの行だけ、行末のIDの前に「(推定)」「(伝聞)」と付ける
+                - 部品定数の具体的な値や、仕様を満たせるかどうかを新たに予測しない。カードの数値は要約に書かず、
+                  数値はカードで確かめてもらう
+                - 出力はふつうの文章 (Markdown可) にする。JSONにしない
+            - id: answer-user
+              role: user
+              text: '{{#sys.query#}}'
+          context:
+            enabled: false
+            variable_selector: []
+          vision:
+            enabled: false
+          variables: []
+
+      - id: validate_answer
+        type: custom
+        position: { x: 1500, y: 180 }
+        data:
+          type: code
+          title: 回答の検査とJSON化
+          desc: 根拠カードIDが無い・検索結果に無いIDがある・根拠カードに無い数値がある回答は表示せず (action=ungrounded)、根拠カードの原文を添えてJSONにする
+          code_language: python3
+          code: |-
+            import json
+            import re
+            import unicodedata
+
+            CARD_ID = r"EXP-[A-Z0-9]+(?:-[A-Z0-9]+)*"
+
+
+            def numbers(text: str) -> set:
+                text = unicodedata.normalize("NFKC", text).upper()
+                text = re.sub(CARD_ID, " ", text)
+                text = re.sub(r"(?m)^\s*(?:#+\s*)?\d+[.)]\s", " ", text)  # 箇条書きの番号
+                text = re.sub(r"\d+\s*(?:枚|件|つ|例|点|か所|箇所|事例)", " ", text)  # 件数 (「4枚」「3件」など)。部品や特性の値ではない
+                text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+                return {float(v) for v in re.findall(r"(?<![A-Z_\d.])\d+(?:\.\d+)?", text)}
+
+
+            def main(text: str, evidence: str, query: str) -> dict:
+                text = (text or "").strip()
+                cards = {c["id"]: c for c in json.loads(evidence or "[]")}
+                if text.startswith("[NONE]"):  # 取り出したカードのどれも質問と関係しない (LLM の判断)
+                    return {"payload": json.dumps({
+                        "action": "none",
+                        "message": "この質問に当たる経験カードは登録されていません。言い回しを変えるか、熟練者に直接確かめてください (確かめた内容は経験カードにして登録してください)。",
+                        "cited": [], "unverified": [], "retrieved": list(cards)}, ensure_ascii=False)}
+                mentioned = []
+                for found in re.findall(CARD_ID, unicodedata.normalize("NFKC", text).upper()):
+                    if found not in mentioned:
+                        mentioned.append(found)
+                cited = [c for c in mentioned if c in cards]
+                unverified = [c for c in mentioned if c not in cards]
+                known = numbers(query or "")
+                for ident in cited:
+                    known |= numbers(cards[ident]["text"])
+                reasons = []
+                if not cited:
+                    reasons.append("回答に根拠のカードIDが無い")
+                if unverified:
+                    reasons.append("検索結果に無いカードIDがある (" + ", ".join(unverified) + ")")
+                extra = sorted(numbers(text) - known)
+                if cited and extra:
+                    reasons.append("根拠カードに無い数値がある (" + ", ".join(f"{v:g}" for v in extra[:8]) + ")")
+                if reasons:
+                    action = "ungrounded"
+                    message = "関連するカードの原文を下に表示します。"  # 回答の文章は出さない (表示しない理由は reasons に残す)
+                else:
+                    action, message = "answer", text
+                payload = {
+                    "action": action,
+                    "message": message,
+                    "reasons": reasons,
+                    "cited": cited,
+                    "unverified": unverified,
+                    "retrieved": list(cards),
+                    "evidence": [cards[i] for i in (cited if action == "answer" else cards)],
+                }
+                return {"payload": json.dumps(payload, ensure_ascii=False)}
+          variables:
+            - variable: text
+              value_selector:
+                - answer_llm
+                - text
+            - variable: evidence
+              value_selector:
+                - merge_cards
+                - evidence
+            - variable: query
+              value_selector:
+                - sys
+                - query
+          outputs:
+            payload:
+              type: string
+
+      - id: answer_node
+        type: custom
+        position: { x: 1800, y: 180 }
+        data:
+          type: answer
+          title: 回答(JSON)
+          desc: action=answer。Streamlit側 (dify_client.DifyClient.ask_knowledge) がJSONとしてパースする
+          variables: []
+          answer: '{{#validate_answer.payload#}}'
+
+      - id: none_node
+        type: custom
+        position: { x: 1200, y: 400 }
+        data:
+          type: answer
+          title: 該当なし(JSON)
+          desc: action=none。カードが見つからないときはLLMを呼ばない
+          variables: []
+          answer: '{"action": "none", "message": "この質問に当たる経験カードは登録されていません。言い回しを変えるか、熟練者に直接確かめてください (確かめた内容は経験カードにして登録してください)。", "cited": [], "unverified": [], "retrieved": []}'
+    viewport:
+      x: 0
+      y: 0
+      zoom: 0.7

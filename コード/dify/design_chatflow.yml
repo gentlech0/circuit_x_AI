@@ -1,0 +1,908 @@
+app:
+  description: Streamlit製BPF定数最適化アプリの「設計」タブ用チャットフロー。発話の意図を3つ (設計条件の指定・変更 / 質問 / 経験ノウハウの質問) に振り分け、応答JSONの action で Streamlit 側の処理を切り替える。設計条件は会話変数 spec_json に集めて前の入力・差分の指示と合わせ、必須の条件 (目標周波数) が足りなければ聞き返す (action=clarify)。そろったら条件を返し (action=optimize)、Streamlit 側がユーザーの確認を取ってから探索する。質問には、登録した部品傾向カードだけを根拠に答える (Web検索なし。根拠を確認できない回答は表示しない)。数値の探索はStreamlit側のサロゲート + Optunaが行う。
+  icon_type: emoji
+  icon: 🎛
+  icon_background: '#E4FBCC'
+  mode: advanced-chat
+  name: BPF定数最適化 設計チャットフロー (意図の振り分け・聞き返し)
+  use_icon_as_answer_icon: false
+kind: app
+version: '0.7.0'
+dependencies:
+  - current_identifier: null
+    type: marketplace
+    value:
+      marketplace_plugin_unique_identifier: langgenius/anthropic:0.3.44@04229a412f564ab4bdb5043c096dcde35dfc397b8e233ebc53192f026459c525
+      version: null
+workflow:
+  conversation_variables:
+    - id: 0c67ab08-34a8-4ac1-a404-3b1786f948a0
+      name: spec_json
+      description: これまでの発話から集めた設計条件 (JSON文字列)。聞き返しの後の入力・差分の指示と合わせるために使う
+      selector:
+        - conversation
+        - spec_json
+      value: '{}'
+      value_type: string
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: |-
+      設計したい帯域と仕様を教えてください。部品定数は1組だけ選び、下限・中心・上限の各周波数には
+      VTUNEの変更のみで合わせ込みます。
+      必須: 目標周波数 (中心と帯域幅、または下限〜上限)
+      任意: ゲインの下限 (既定5dB)・イメージ抑圧の下限 (既定50dB)・許容誤差 (既定5MHz)・試行回数 (既定200回)
+      足りない条件は聞き返します。「帯域だけ80MHzに」のような差分の指示もできます。
+      条件がそろうと、画面に条件を表示します。確認してから探索してください。
+    retriever_resource:
+      enabled: false
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions:
+      - 中心485MHz、帯域幅70MHz、ゲイン5dB以上、イメージ50dB以上で設計したい
+      - 450〜520MHz、ゲイン5dB以上、イメージ55dB以上、誤差3MHz以内で
+      - L2を下げると周波数はどう変わりますか?
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+  graph:
+    edges:
+      - id: edge-start-classify
+        source: start
+        sourceHandle: source
+        target: classify
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: start
+          targetType: question-classifier
+          isInIteration: false
+          isInLoop: false
+      - id: edge-classify-extract
+        source: classify
+        sourceHandle: 'design'
+        target: param_extract
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: question-classifier
+          targetType: parameter-extractor
+          isInIteration: false
+          isInLoop: false
+      - id: edge-classify-part
+        source: classify
+        sourceHandle: 'chat'
+        target: retrieve_part
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: question-classifier
+          targetType: knowledge-retrieval
+          isInIteration: false
+          isInLoop: false
+      - id: edge-classify-knowledge
+        source: classify
+        sourceHandle: 'knowledge'
+        target: knowledge_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: question-classifier
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+      - id: edge-extract-merge
+        source: param_extract
+        sourceHandle: source
+        target: merge_spec
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: parameter-extractor
+          targetType: code
+          isInIteration: false
+          isInLoop: false
+      - id: edge-merge-assign
+        source: merge_spec
+        sourceHandle: source
+        target: assign_spec
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: code
+          targetType: assigner
+          isInIteration: false
+          isInLoop: false
+      - id: edge-assign-check
+        source: assign_spec
+        sourceHandle: source
+        target: check_complete
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: assigner
+          targetType: if-else
+          isInIteration: false
+          isInLoop: false
+      - id: edge-check-answer
+        source: check_complete
+        sourceHandle: 'true'
+        target: answer_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: if-else
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+      - id: edge-check-clarify
+        source: check_complete
+        sourceHandle: 'false'
+        target: clarify_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: if-else
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+      - id: edge-part-merge
+        source: retrieve_part
+        sourceHandle: source
+        target: merge_part
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: knowledge-retrieval
+          targetType: code
+          isInIteration: false
+          isInLoop: false
+      - id: edge-part-check
+        source: merge_part
+        sourceHandle: source
+        target: check_part
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: code
+          targetType: if-else
+          isInIteration: false
+          isInLoop: false
+      - id: edge-check-explain
+        source: check_part
+        sourceHandle: 'true'
+        target: explain_llm
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: if-else
+          targetType: llm
+          isInIteration: false
+          isInLoop: false
+      - id: edge-check-partnone
+        source: check_part
+        sourceHandle: 'false'
+        target: chat_none_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: if-else
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+      - id: edge-explain-wrap
+        source: explain_llm
+        sourceHandle: source
+        target: wrap_chat
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: llm
+          targetType: code
+          isInIteration: false
+          isInLoop: false
+      - id: edge-wrap-answer
+        source: wrap_chat
+        sourceHandle: source
+        target: chat_node
+        targetHandle: target
+        type: custom
+        zIndex: 0
+        data:
+          sourceType: code
+          targetType: answer
+          isInIteration: false
+          isInLoop: false
+    nodes:
+      - id: start
+        type: custom
+        position: { x: 0, y: 320 }
+        data:
+          type: start
+          title: Start
+          desc: ''
+          variables: []
+
+      - id: classify
+        type: custom
+        position: { x: 300, y: 320 }
+        data:
+          type: question-classifier
+          title: 意図の振り分け
+          desc: 設計条件の指定・変更 (聞き返しへの答えを含む) / 質問 / 経験ノウハウの質問 に分ける
+          model:
+            provider: langgenius/anthropic/anthropic
+            name: claude-haiku-5-5
+            mode: chat
+            completion_params:
+              thinking: false
+              max_tokens: 4096
+          query_variable_selector:
+            - sys
+            - query
+          vision:
+            enabled: false
+          instruction: |-
+            回路の定数を自動で探すアプリ (今の対象はバンドパスフィルタ) への発話です。次の3つのどれに当たるかを判定してください。
+            ここまでに集めた設計条件 (JSON、空なら {}): {{#conversation.spec_json#}}
+
+            - 設計条件を集めている途中 (上の JSON に一部の条件がある) のとき、「5dB以上」
+              「450〜520MHz」のような短い答えは、聞き返しへの答えなので「設計条件」にする。
+            - 「帯域だけ80MHzに」「中心を10MHz上げて」「ゲインは6dB以上に変えて」のような変更の指示も「設計条件」。
+            - 「設計したい」「フィルタを作りたい」「設計を手伝って」のように、数値が無くても設計を頼むものは「設計条件」。
+              バンドパスフィルタ以外の回路 (アンプなど) の設計の依頼も「設計条件」にする (後段で案内する)。
+            - 「BPF」「LNA」「プリアンプ」のように回路名だけの発話は、その回路を設計したいという依頼なので「設計条件」にする
+              (画面の案内が「設計したい回路名を入力」であり、これは質問ではない。「BPFとは?」のように意味を尋ねるものは「質問」)。
+            - 部品の傾向・用語・このアプリの使い方・設計の考え方を尋ねていて、条件を指定していないものは「質問」。
+            - 過去機種での経験、失敗、試作・量産・市場で起きた問題、熟練者の知見を聞きたいものは「経験ノウハウ」。
+          classes:
+            - id: 'design'
+              name: '設計条件: 回路を設計したいという依頼 (数値が無くてもよい。「BPF」のような回路名だけの発話を含む)、帯域・仕様の指定、条件の変更の指示、聞き返しへの答え'
+            - id: 'chat'
+              name: '質問: 部品の傾向 (部品の値を変えると周波数・ゲイン・イメージ抑圧がどう変わるか) などの質問 (条件の指定を含まない)'
+            - id: 'knowledge'
+              name: '経験ノウハウ: 過去機種での経験・失敗・量産で起きた問題・熟練者の知見を聞きたい'
+          topics: []
+
+      - id: param_extract
+        type: custom
+        position: { x: 650, y: 160 }
+        data:
+          type: parameter-extractor
+          title: 最適化条件の抽出
+          desc: 今回の発話から、書かれている条件だけを抽出する (書かれていない項目は空のまま)。相対的な変更は今の条件を基準に絶対値に直す
+          model:
+            provider: langgenius/anthropic/anthropic
+            name: claude-sonnet-5-5
+            mode: chat
+            completion_params:
+              thinking: false
+              effort: low
+              max_tokens: 4096
+          query:
+            - sys
+            - query
+          reasoning_mode: function_call
+          vision:
+            enabled: false
+          instruction: |-
+            ユーザーの発話から、設計する回路の種類と、バンドパスフィルタの定数最適化に必要な条件を抽出してください。
+            この設計では部品定数を1組だけ選び、下限・中心・上限の3周波数にはチューニング電圧(VTUNE)の
+            変更のみで合わせ込みます。発話は、前の質問 (足りない条件の聞き返し) への答えだけのことや、
+            今の条件からの変更の指示 (「帯域だけ80MHzに」) だけのこともあります。
+
+            今の設計条件 (JSON、空なら {}): {{#conversation.spec_json#}}
+
+            - circuit: 設計を頼まれている回路の種類。バンドパスフィルタ (BPF、帯域通過フィルタ) なら "bpf"、
+              別の回路 (アンプ、LNA、ローパスフィルタ、発振器など) を設計したいなら "other"。
+              回路の種類が分からない発話 (「フィルタを設計したい」、数値だけの答え) は空のまま。
+              「アンプの後ろに入れるBPF」のように設計対象が BPF なら "bpf"。
+            - circuit_name: circuit が "other" のときだけ、その回路の呼び名。
+            - center_mhz: 通過帯域の中心周波数(MHz)。「中心485MHz」「485MHzを中心に」なら 485。
+            - bandwidth_mhz: 帯域幅(MHz)。「帯域幅70MHz」「帯域70MHz」なら 70。
+              「450〜520MHz」「450から520MHz」「450-520MHz」「450MHz〜520MHz」「450MHzから520MHzまで」のように
+              下限と上限で言われた場合は、中心を485、帯域幅を70として換算してください (表記が違っても同じ扱い)。
+            - target_fpeaks: 目標周波数(MHz)を直接列挙された場合のみ、そのリスト。
+              「450MHz, 485MHz, 520MHzに合わせたい」なら [450, 485, 520]。
+              中心と帯域幅で指定された場合は空のままにしてください。
+            - gain_min_db: 満たすべきゲインの下限(dB)。「ゲインは6dB以上」なら 6。
+              「ゲイン6」「ゲイン 6dB」のように数値だけの指定も、必ず「以上」(下限) の意味なので 6 とする。
+              「ゲイン0dB以上」なら 0、「ゲイン5dB以上」なら 5 (0 も 5 も有効な指定)。
+            - gain_stated: 発話にゲインの下限の数値が書かれていれば文字列 "true"、書かれていなければ "false"。
+              値が 0 でも、書かれていれば "true"。
+            - img_min_db: 満たすべきイメージ抑圧の下限(dB)。「イメージは55dB以上」なら 55。
+              「イメージ55」「img 55dB」のように数値だけの指定も、必ず「以上」(下限) の意味なので 55 とする。
+            - img_stated: 発話にイメージ抑圧の下限の数値が書かれていれば文字列 "true"、書かれていなければ "false"。
+            - tolerance_mhz: 許容する周波数誤差(MHz)。「誤差3MHz以内」なら 3。
+            - n_trials: Optunaの試行回数。「300回で」なら 300。
+
+            「中心を10MHz上げて」「ゲインを1dB厳しく」のような相対的な変更は、今の設計条件を基準に
+            変更後の値 (絶対値) にしてください。今の設計条件に無い項目の相対的な変更は空のままにします。
+            発話に書かれていない項目は推測せず、空のままにしてください (既定値や今の条件の値で埋めない)。
+            足りない条件は後段で聞き返します。
+          parameters:
+            - name: circuit
+              type: string
+              description: '"bpf" | "other" | 空 (回路の種類に触れていない・分からない)'
+              required: false
+            - name: circuit_name
+              type: string
+              description: BPF 以外の回路を設計したいときの呼び名
+              required: false
+            - name: center_mhz
+              type: number
+              description: 通過帯域の中心周波数(MHz)
+              required: false
+            - name: bandwidth_mhz
+              type: number
+              description: 帯域幅(MHz)
+              required: false
+            - name: target_fpeaks
+              type: array[number]
+              description: '目標周波数(MHz)を直接列挙された場合のリスト。例: [450, 485, 520]'
+              required: false
+            - name: gain_min_db
+              type: number
+              description: 満たすべきゲインの下限(dB)
+              required: false
+            - name: gain_stated
+              type: string
+              description: '発話にゲインの下限の数値が書かれていれば "true"、書かれていなければ "false" (値が 0 でも "true")'
+              required: false
+            - name: img_min_db
+              type: number
+              description: 満たすべきイメージ抑圧の下限(dB)
+              required: false
+            - name: img_stated
+              type: string
+              description: '発話にイメージ抑圧の下限の数値が書かれていれば "true"、書かれていなければ "false"'
+              required: false
+            - name: tolerance_mhz
+              type: number
+              description: 許容する周波数誤差(MHz)
+              required: false
+            - name: n_trials
+              type: number
+              description: Optunaの試行回数
+              required: false
+
+      - id: merge_spec
+        type: custom
+        position: { x: 950, y: 160 }
+        data:
+          type: code
+          title: 前の条件と合わせて不足を判定
+          desc: 会話変数 spec_json (前の入力) に今回の抽出結果を上書きで重ね (gain 5dB・img 50dB は書かれていなければ既定値)、必須の条件がそろったかを判定して、Streamlit向けのJSON (action=optimize / clarify) を作る
+          code_language: python3
+          code: |-
+            import json
+
+            REQUIRED = {
+                "target": "目標周波数 (中心と帯域幅、または下限〜上限。例: 中心485MHz・帯域幅70MHz)",
+                "gain_min_db": "ゲインの下限 (例: ゲイン5dB以上)",
+                "img_min_db": "イメージ抑圧の下限 (例: イメージ50dB以上)",
+            }
+            GREETING = "BPF (バンドパスフィルタ) を設計します。"
+            ONLY_BPF = "このアプリで設計できる回路は、今のところBPFだけです。"
+
+
+            def _float(value):
+                try:
+                    return None if value is None or value == "" else float(value)
+                except (TypeError, ValueError):
+                    return None
+
+
+            def main(spec_json: str, center_mhz: float, bandwidth_mhz: float, target_fpeaks: list,
+                     gain_min_db: float, img_min_db: float,
+                     tolerance_mhz: float, n_trials: float, circuit: str = "", circuit_name: str = "",
+                     gain_stated=None, img_stated=None) -> dict:
+                try:
+                    spec = json.loads(spec_json or "{}")
+                except ValueError:
+                    spec = {}
+                if not isinstance(spec, dict):
+                    spec = {}
+                before = dict(spec)
+
+                kind = str(circuit or "").strip().lower()
+                if kind == "other":
+                    # 対応していない回路: 集めた条件は変えずに、BPF の設計へ案内する
+                    name = str(circuit_name or "").strip() or "その回路"
+                    guide = {
+                        "action": "clarify",
+                        "status": "clarify",
+                        "missing": [],
+                        "known": before,
+                        "updated": [],
+                        "message": f"{name}の設計には、まだ対応していません。{ONLY_BPF}\n"
+                                   "BPFを設計する場合は、「BPFを設計したい」と入力してください。",
+                    }
+                    return {
+                        "spec_json": json.dumps(before, ensure_ascii=False),
+                        "complete": "no",
+                        "payload_ok": "{}",
+                        "payload_clarify": json.dumps(guide, ensure_ascii=False),
+                    }
+                first = "circuit" not in before  # 会話で最初の設計の発話だけ、回路を確認する一言を付ける
+                spec["circuit"] = "bpf"
+                greeting = ""
+                if first:
+                    greeting = GREETING + ("" if kind == "bpf" else f"\n\n{ONLY_BPF}BPFとして進めます。") + "\n\n"
+
+                # 目標周波数は中心・帯域幅の形にそろえて持つ (下限〜上限・列挙もここで換算)
+                targets = sorted(t for t in (_float(v) for v in (target_fpeaks or [])) if t and t > 0)
+                center, bandwidth = _float(center_mhz), _float(bandwidth_mhz)
+                if len(targets) >= 2:
+                    center, bandwidth = (targets[0] + targets[-1]) / 2, targets[-1] - targets[0]
+                elif len(targets) == 1 and center is None:
+                    center = targets[0]
+                if center and center > 0:
+                    spec["center_mhz"] = round(center, 3)
+                if bandwidth and bandwidth > 0:
+                    spec["bandwidth_mhz"] = round(bandwidth, 3)
+
+                # 書かれていない数値を抽出が 0 で返すことがある。発話に書かれていたか (gain_stated / img_stated) が
+                # true なら 0 も有効な下限として受け取る。判定が無いときは、0 以下を「指定なし」とみなす (既定値)
+                for key, value, stated in (("gain_min_db", gain_min_db, gain_stated), ("img_min_db", img_min_db, img_stated)):
+                    number = _float(value)
+                    if number is None:
+                        continue
+                    if str(stated).strip().lower() in ("true", "1", "yes") and number >= 0:
+                        spec[key] = number
+                    elif number > 0:
+                        spec[key] = number
+                if (_float(tolerance_mhz) or 0) > 0:
+                    spec["tolerance_mhz"] = _float(tolerance_mhz)
+                if (_float(n_trials) or 0) > 0:
+                    spec["n_trials"] = min(max(int(_float(n_trials)), 20), 2000)
+
+                # 今回の発話で値が変わった項目 (差分の指示を画面で強調するため)
+                updated = [k for k in spec if k != "circuit" and before.get(k) != spec[k]]
+
+                missing = []
+                if "center_mhz" not in spec or "bandwidth_mhz" not in spec:
+                    missing.append("target")
+                # gain / img の下限は、書かれていなければ既定値 (5dB / 50dB) を使うので聞き返さない
+
+                known = []
+                if "center_mhz" in spec:
+                    known.append(f"中心{spec['center_mhz']:g}MHz")
+                if "bandwidth_mhz" in spec:
+                    known.append(f"帯域幅{spec['bandwidth_mhz']:g}MHz")
+                if "gain_min_db" in spec:
+                    known.append(f"gain {spec['gain_min_db']:g}dB以上")
+                if "img_min_db" in spec:
+                    known.append(f"img {spec['img_min_db']:g}dB以上")
+
+                clarify = {
+                    "action": "clarify",
+                    "status": "clarify",
+                    "missing": missing,
+                    "known": spec,
+                    "updated": updated,
+                    "message": greeting
+                               + "設計仕様を教えてください。\n"
+                               + "例) 周波数450〜520MHz、ゲイン5dB以上、イメージ50dB以上"
+                               + (f"\n\nここまでに伺った条件: {'、'.join(known)}" if known else ""),
+                }
+
+                ok = {"action": "clarify", "status": "clarify"}
+                if not missing:
+                    center, bandwidth = spec["center_mhz"], spec["bandwidth_mhz"]
+                    half = bandwidth / 2
+                    targets = [round(center - half, 3), round(center, 3), round(center + half, 3)]
+                    gain_min = spec.get("gain_min_db", 5.0)
+                    img_min = spec.get("img_min_db", 50.0)
+                    tolerance = spec.get("tolerance_mhz", 5.0)
+                    trials = spec.get("n_trials", 200)
+                    ok = {
+                        "action": "optimize",
+                        "status": "ok",
+                        "center_mhz": center,
+                        "bandwidth_mhz": bandwidth,
+                        "target_fpeaks": targets,
+                        "gain_min_db": gain_min,
+                        "img_min_db": img_min,
+                        "tolerance_mhz": tolerance,
+                        "n_trials": trials,
+                        "defaulted": [k for k in ("gain_min_db", "img_min_db", "tolerance_mhz", "n_trials") if k not in spec],
+                        "updated": updated,
+                        "message": greeting.strip(),  # 条件の要約は画面の確認欄が出すので、挨拶 (最初の発話だけ) のみ
+                    }
+
+                return {
+                    "spec_json": json.dumps(spec, ensure_ascii=False),
+                    "complete": "no" if missing else "yes",
+                    "payload_ok": json.dumps(ok, ensure_ascii=False),
+                    "payload_clarify": json.dumps(clarify, ensure_ascii=False),
+                }
+          variables:
+            - variable: spec_json
+              value_selector:
+                - conversation
+                - spec_json
+            - variable: circuit
+              value_selector:
+                - param_extract
+                - circuit
+            - variable: circuit_name
+              value_selector:
+                - param_extract
+                - circuit_name
+            - variable: center_mhz
+              value_selector:
+                - param_extract
+                - center_mhz
+            - variable: bandwidth_mhz
+              value_selector:
+                - param_extract
+                - bandwidth_mhz
+            - variable: target_fpeaks
+              value_selector:
+                - param_extract
+                - target_fpeaks
+            - variable: gain_min_db
+              value_selector:
+                - param_extract
+                - gain_min_db
+            - variable: gain_stated
+              value_selector:
+                - param_extract
+                - gain_stated
+            - variable: img_min_db
+              value_selector:
+                - param_extract
+                - img_min_db
+            - variable: img_stated
+              value_selector:
+                - param_extract
+                - img_stated
+            - variable: tolerance_mhz
+              value_selector:
+                - param_extract
+                - tolerance_mhz
+            - variable: n_trials
+              value_selector:
+                - param_extract
+                - n_trials
+          outputs:
+            spec_json:
+              type: string
+            complete:
+              type: string
+            payload_ok:
+              type: string
+            payload_clarify:
+              type: string
+
+      - id: assign_spec
+        type: custom
+        position: { x: 1250, y: 160 }
+        data:
+          type: assigner
+          title: 集めた条件を会話変数に保存
+          desc: 次の発話 (聞き返しへの答え・差分の指示) で前の条件と合わせるため、spec_json を上書きする
+          version: '2'
+          items:
+            - variable_selector:
+                - conversation
+                - spec_json
+              input_type: variable
+              operation: over-write
+              write_mode: over-write
+              value:
+                - merge_spec
+                - spec_json
+
+      - id: check_complete
+        type: custom
+        position: { x: 1550, y: 160 }
+        data:
+          type: if-else
+          title: 必須の条件はそろった?
+          desc: 目標周波数 (中心・帯域幅) がそろえば条件を返し (ゲイン下限5dB・イメージ下限50dBは書かれていなければ既定値) (確認はStreamlit側)、足りなければ聞き返す
+          cases:
+            - id: 'true'
+              case_id: 'true'
+              logical_operator: and
+              conditions:
+                - id: cond-complete
+                  varType: string
+                  variable_selector:
+                    - merge_spec
+                    - complete
+                  comparison_operator: is
+                  value: 'yes'
+
+      - id: answer_node
+        type: custom
+        position: { x: 1850, y: 60 }
+        data:
+          type: answer
+          title: 回答(条件JSON)
+          desc: action=optimize。Streamlit側は条件を表示し、ユーザーが確認ボタンを押してから探索する
+          variables: []
+          answer: '{{#merge_spec.payload_ok#}}'
+
+      - id: clarify_node
+        type: custom
+        position: { x: 1850, y: 260 }
+        data:
+          type: answer
+          title: 聞き返し(JSON)
+          desc: action=clarify。Streamlit側は message を表示して次の入力を待つ (探索しない)
+          variables: []
+          answer: '{{#merge_spec.payload_clarify#}}'
+
+      - id: retrieve_part
+        type: custom
+        position: { x: 650, y: 420 }
+        data:
+          type: knowledge-retrieval
+          title: 部品傾向カードの検索
+          desc: 'インポート後に、部品傾向カード (データ/特徴量の傾向/02_part_trends.md) だけを登録したナレッジを選択する'
+          query_variable_selector:
+            - sys
+            - query
+          dataset_ids: []
+          retrieval_mode: multiple
+          multiple_retrieval_config:
+            top_k: 5
+            score_threshold_enabled: false
+            score_threshold: 0
+            reranking_enable: false
+          metadata_filtering_mode: disabled
+
+      - id: merge_part
+        type: custom
+        position: { x: 900, y: 420 }
+        data:
+          type: code
+          title: 部品傾向カードの結合
+          desc: PART- のIDがある塊だけを根拠にする (他のカードが検索されても使わない)
+          code_language: python3
+          code: |-
+            import json
+            import re
+
+            CARD_ID = r"(PART-[A-Z0-9]+)"
+
+
+            def main(cards: list) -> dict:
+                evidence, blocks, ids = [], [], []
+                for item in list(cards or []):
+                    text = str((item or {}).get("content") or "").strip()
+                    found = re.search(CARD_ID, text.upper())
+                    if not found:  # カードIDの無い塊は根拠として示せないので使わない
+                        continue
+                    ident = found.group(1)
+                    if ident in ids:  # 同じカードが分割されていたら本文をつなぐ
+                        entry = evidence[ids.index(ident)]
+                        if text not in entry["text"]:
+                            entry["text"] += "\n\n" + text
+                            blocks[ids.index(ident)] = entry["text"]
+                        continue
+                    ids.append(ident)
+                    blocks.append(text)
+                    document = str(((item or {}).get("metadata") or {}).get("document_name") or "")
+                    evidence.append({"id": ident, "document": document, "text": text})
+                return {
+                    "cards": "\n\n---\n\n".join(blocks),
+                    "card_ids": ids,
+                    "evidence": json.dumps(evidence, ensure_ascii=False),
+                    "found": "yes" if blocks else "no",
+                }
+          variables:
+            - variable: cards
+              value_selector:
+                - retrieve_part
+                - result
+          outputs:
+            cards:
+              type: string
+            card_ids:
+              type: array[string]
+            evidence:
+              type: string
+            found:
+              type: string
+
+      - id: check_part
+        type: custom
+        position: { x: 1150, y: 420 }
+        data:
+          type: if-else
+          title: 部品傾向カードは見つかった?
+          desc: 見つからなければLLMを呼ばずに「該当なし」と返す
+          cases:
+            - id: 'true'
+              case_id: 'true'
+              logical_operator: and
+              conditions:
+                - id: cond-part-found
+                  varType: string
+                  variable_selector:
+                    - merge_part
+                    - found
+                  comparison_operator: is
+                  value: 'yes'
+
+      - id: explain_llm
+        type: custom
+        position: { x: 1400, y: 380 }
+        data:
+          type: llm
+          title: 部品傾向カードを根拠に回答
+          desc: 検索した部品傾向カードに書かれたことだけで、要約で答える (カードの原文はアプリが根拠カードとして並べる)
+          model:
+            provider: langgenius/anthropic/anthropic
+            name: claude-sonnet-5-5
+            mode: chat
+            completion_params:
+              thinking: false
+              effort: low
+              max_tokens: 4096
+          prompt_template:
+            - id: explain-system
+              role: system
+              text: |-
+                あなたは、バンドパスフィルタの定数探索アプリで、部品傾向カードをもとに質問に答える担当です。
+
+                ## 参照する部品傾向カード (ナレッジ検索の結果)
+
+                {{#merge_part.cards#}}
+
+                ## ルール
+
+                - 参照カードに書かれていることだけで答える。カードに無いことは「部品傾向カードには見当たりません」と書く
+                - あなたが学習で知っている一般知識、推測、Web上の情報は使わない
+                - 根拠にしたカードのID (PART-L2 の形) を必ず書く。カードIDを1つも示せない回答は表示されない
+                - 数値は参照カードか質問に書かれたものだけを、そのまま使う。計算や単位換算をしない
+                - 最適な定数や、仕様を満たせるかどうかを新たに予測しない。設計したいときは条件を書いてもらう
+                - 回答は短い要約にする。カードの原文 (傾向・仕様を満たす値・避ける値など) は、アプリが回答の下に
+                  根拠カードとして並べるので、要約に詳しく書く必要はない
+                - 形式 (必ず守る。全体で150字以内):
+                  1行目: 質問への答えを1文 (60字以内)。数値は書かず、数値は箇条書きの行に根拠のカードIDと一緒に書く
+                  続けて: 「- 」の箇条書きを2〜3行。各行40字以内で、行末に根拠のカードID (例: 「(PART-L2)」) を付ける
+                  最後の行: 「根拠カード: PART-xx, PART-yy」(必ず「根拠カード: 」で始め、使ったカードIDを全部並べる)
+                - 書かないもの: カードの内容の書き写し、太字の小見出し、事例やカードの数 (「2枚」「3つ」など)
+                - 出力はふつうの文章 (Markdown可) にする。JSONにしない
+            - id: explain-user
+              role: user
+              text: '{{#sys.query#}}'
+          context:
+            enabled: false
+            variable_selector: []
+          vision:
+            enabled: false
+          variables: []
+
+      - id: wrap_chat
+        type: custom
+        position: { x: 1650, y: 380 }
+        data:
+          type: code
+          title: 回答の検査とJSON化
+          desc: 根拠カードIDが無い・検索結果に無いIDがある・カードに無い数値がある回答は表示せず (answer_status=ungrounded)、原文を添えて action=chat のJSONにする
+          code_language: python3
+          code: |-
+            import json
+            import re
+            import unicodedata
+
+            CARD_ID = r"PART-[A-Z0-9]+"
+
+
+            def numbers(text: str) -> set:
+                text = unicodedata.normalize("NFKC", text).upper()
+                text = re.sub(CARD_ID, " ", text)
+                text = re.sub(r"(?m)^\s*(?:#+\s*)?\d+[.)]\s", " ", text)  # 箇条書きの番号
+                text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+                return {float(v) for v in re.findall(r"(?<![A-Z_\d.])\d+(?:\.\d+)?", text)}
+
+
+            def main(text: str, evidence: str, query: str) -> dict:
+                text = (text or "").strip()
+                cards = {c["id"]: c for c in json.loads(evidence or "[]")}
+                mentioned = []
+                for found in re.findall(CARD_ID, unicodedata.normalize("NFKC", text).upper()):
+                    if found not in mentioned:
+                        mentioned.append(found)
+                cited = [c for c in mentioned if c in cards]
+                unverified = [c for c in mentioned if c not in cards]
+                known = numbers(query or "")
+                for ident in cited:
+                    known |= numbers(cards[ident]["text"])
+                reasons = []
+                if not cited:
+                    reasons.append("回答に根拠のカードIDが無い")
+                if unverified:
+                    reasons.append("検索結果に無いカードIDがある (" + ", ".join(unverified) + ")")
+                extra = sorted(numbers(text) - known)
+                if cited and extra:
+                    reasons.append("根拠カードに無い数値がある (" + ", ".join(f"{v:g}" for v in extra[:8]) + ")")
+                if reasons:
+                    status = "ungrounded"
+                    message = "根拠を確認できないため、回答を表示しません。下の部品傾向カードの原文を直接確かめてください。"
+                else:
+                    status, message = "answer", text
+                payload = {
+                    "action": "chat",
+                    "answer_status": status,
+                    "message": message,
+                    "reasons": reasons,
+                    "cited": cited,
+                    "unverified": unverified,
+                    "retrieved": list(cards),
+                    "evidence": [cards[i] for i in (cited if status == "answer" else cards)],
+                }
+                return {"payload": json.dumps(payload, ensure_ascii=False)}
+          variables:
+            - variable: text
+              value_selector:
+                - explain_llm
+                - text
+            - variable: evidence
+              value_selector:
+                - merge_part
+                - evidence
+            - variable: query
+              value_selector:
+                - sys
+                - query
+          outputs:
+            payload:
+              type: string
+
+      - id: chat_node
+        type: custom
+        position: { x: 1900, y: 380 }
+        data:
+          type: answer
+          title: 回答(質問)
+          desc: action=chat。Streamlit側は回答と根拠カードを表示するだけ (探索しない)
+          variables: []
+          answer: '{{#wrap_chat.payload#}}'
+
+      - id: chat_none_node
+        type: custom
+        position: { x: 1400, y: 520 }
+        data:
+          type: answer
+          title: 該当なし(質問)
+          desc: カードが見つからないときはLLMを呼ばない
+          variables: []
+          answer: '{"action": "chat", "answer_status": "none", "message": "この質問に当たる部品傾向カードはありません。部品名 (C1〜C13, L1〜L3) と知りたいこと (周波数・ゲイン・イメージ抑圧) を書いて聞き直してください。", "cited": [], "unverified": [], "retrieved": [], "evidence": []}'
+
+      - id: knowledge_node
+        type: custom
+        position: { x: 650, y: 620 }
+        data:
+          type: answer
+          title: 熟練者ナレッジへの案内(JSON)
+          desc: action=knowledge。経験ノウハウの質問は別アプリ (expert_knowledge_chatflow.yml) が答える。Streamlit側は熟練者ナレッジタブへの案内を表示するだけ
+          variables: []
+          answer: '{"action": "knowledge", "message": "経験・失敗・量産のノウハウについての質問は「熟練者ナレッジ」タブに入力してください (社内のノウハウを扱うため、設計とは別のアプリです)。"}'
+    viewport:
+      x: 0
+      y: 0
+      zoom: 0.6

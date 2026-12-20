@@ -1,0 +1,11 @@
+# 画面のテーマ (ライト)。細かい見た目は コード/optimizer/theme.py の CSS で整える
+[theme]
+base = "light"
+primaryColor = "#0891B2"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+textColor = "#0F172A"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"

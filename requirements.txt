@@ -1,0 +1,9 @@
+streamlit
+pandas
+plotly
+lightgbm
+optuna>=5.0
+scikit-learn
+joblib
+python-dotenv
+requests
